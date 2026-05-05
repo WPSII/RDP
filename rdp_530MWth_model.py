@@ -1,3 +1,4 @@
+import csv
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -323,6 +324,39 @@ def save_flux_plot(output_dir: Path, actual_flux: np.ndarray) -> None:
     plt.tight_layout()
     plt.savefig(output_dir / "normalized_group_flux.png", dpi=200)
     plt.close()
+
+
+def save_homogenized_xs_csv(output_dir: Path, xs) -> None:
+    csv_path = output_dir / "homogenized_cross_sections.csv"
+    with csv_path.open("w", newline="", encoding="utf-8") as csv_file:
+        writer = csv.writer(csv_file)
+        writer.writerow(
+            [
+                "group",
+                "lower_energy",
+                "sigma_tr_cm_inv",
+                "sigma_abs_cm_inv",
+                "sigma_f_cm_inv",
+                "nu_sigma_f_cm_inv",
+                "removal_cm_inv",
+                "diffusion_coefficient_cm",
+                "leakage_cm_inv",
+            ]
+        )
+        for index, (group, lower_energy) in enumerate(zip(GROUPS, LOWER_ENERGY_LABELS)):
+            writer.writerow(
+                [
+                    int(group),
+                    lower_energy,
+                    f"{xs.sigma_tr_cm_inv[index]:.8e}",
+                    f"{xs.sigma_abs_cm_inv[index]:.8e}",
+                    f"{xs.sigma_f_cm_inv[index]:.8e}",
+                    f"{xs.nu_sigma_f_cm_inv[index]:.8e}",
+                    f"{xs.removal_cm_inv[index]:.8e}",
+                    f"{xs.diffusion_coefficient_cm[index]:.8e}",
+                    f"{xs.leakage_cm_inv[index]:.8e}",
+                ]
+            )
 
 
 def save_dimension_plot(output_dir: Path, dimension_sensitivity) -> None:
@@ -764,6 +798,7 @@ def save_case_outputs(
     output_dir.mkdir(exist_ok=True)
     save_enrichment_plot(output_dir, sweep, xs.enrichment_atom_fraction, inputs.target_keff)
     save_flux_plot(output_dir, actual_flux)
+    save_homogenized_xs_csv(output_dir, xs)
     save_multigroup_flux_heatmap(output_dir, inputs, geometry, actual_flux)
     save_dimension_plot(output_dir, dimension_sensitivity)
     save_thermal_plot(output_dir, thermal_results)

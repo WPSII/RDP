@@ -22,6 +22,7 @@ Running the script creates fresh-core and used-core result folders under `output
 - `summary.md`
 - `keff_vs_enrichment.png`
 - `normalized_group_flux.png`
+- `homogenized_cross_sections.csv`
 - `multigroup_flux_heatmap.png`
 - `keff_dimension_sensitivity.png`
 - `hottest_channel_temperatures.png`
