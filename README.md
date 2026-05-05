@@ -9,7 +9,13 @@ This workspace now contains a first-pass Python model for the NUEN 601 reactor d
 
 ## Run
 
-Use the workspace virtual environment:
+Prepare or check the workspace virtual environment:
+
+```powershell
+.\build.ps1
+```
+
+Then run the model:
 
 ```powershell
 & ".\.venv\Scripts\python.exe" .\rdp_530MWth_model.py
