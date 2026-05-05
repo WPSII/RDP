@@ -5,7 +5,7 @@ import math
 @dataclass(frozen=True)
 class DesignInputs:
     # Core geometry
-    active_height_cm: float = 180.0
+    active_height_cm: float = 120.0
     core_diameter_cm: float = 120.0
     extrapolation_distance_cm: float = 20.0
     fuel_element_outer_diameter_cm: float = 1
@@ -29,8 +29,8 @@ class DesignInputs:
     thermal_efficiency: float = 0.40
     target_keff: float = 1.035
     target_keff_tolerance: float = 0.005
-    burnup_plot_max_years: float = 15.0
-    burnup_plot_points: int = 16
+    burnup_plot_max_years: float = 10.0
+    burnup_plot_points: int | None = None
     neutronics_sodium_temperature_c_override: float | None = None
     inlet_temperature_c: float = 200
     average_outlet_temperature_c: float = 550.0

@@ -90,7 +90,9 @@ def _solve_coupled_state_for_enrichment(
 
 def _solve_coupled_design(inputs: DesignInputs, geometry, max_iterations: int = 8, temperature_tolerance_c: float = 0.5):
     coupled_inputs = inputs
-    for _ in range(max_iterations):
+    print(f"Solving coupled neutronics and thermal-hydraulics design (max {max_iterations} iterations)...")
+    for iteration in range(max_iterations):
+        print(f"  Iteration {iteration + 1}: sweeping enrichment and solving k_eff...")
         sweep = build_enrichment_sweep(coupled_inputs, geometry)
         xs, result = find_target_enrichment(coupled_inputs, geometry, sweep)
         actual_flux = power_normalize_flux(coupled_inputs, geometry, xs, result)
@@ -98,21 +100,22 @@ def _solve_coupled_design(inputs: DesignInputs, geometry, max_iterations: int = 
             coupled_inputs,
             base_fission_gas_porosity_fraction=xs.burnup_state.estimated_fission_gas_porosity_fraction,
         )
+        print(f"  Iteration {iteration + 1}: evaluating thermal feedback...")
         thermal_results = evaluate_thermal_design(state_inputs, geometry, xs, actual_flux)
         solved_average_coolant_temperature_c = thermal_results.average_channel.bulk_average_temperature_c
-        if (
-            abs(
-                solved_average_coolant_temperature_c
-                - coupled_inputs.representative_neutronics_sodium_temperature_c
-            )
-            <= temperature_tolerance_c
-        ):
+        
+        diff = abs(solved_average_coolant_temperature_c - coupled_inputs.representative_neutronics_sodium_temperature_c)
+        print(f"  Iteration {iteration + 1}: temperature difference = {diff:.2f} C")
+
+        if diff <= temperature_tolerance_c:
+            print("  Design converged.")
             return state_inputs, xs, result, actual_flux, thermal_results, sweep
         coupled_inputs = replace(
             coupled_inputs,
             neutronics_sodium_temperature_c_override=solved_average_coolant_temperature_c,
         )
 
+    print("  Design failed to reach tolerance but maximum iterations reached.")
     sweep = build_enrichment_sweep(coupled_inputs, geometry)
     xs, result = find_target_enrichment(coupled_inputs, geometry, sweep)
     actual_flux = power_normalize_flux(coupled_inputs, geometry, xs, result)
@@ -140,7 +143,9 @@ def build_burnup_history(inputs: DesignInputs, geometry, fresh_enrichment_atom_f
     heat_transfer_coefficient_w_m2k = np.full_like(years, np.nan)
     thermal_feasible = np.zeros(years.shape, dtype=bool)
 
+    print(f"Building burnup history across {point_count} points...")
     for index, operating_years in enumerate(years):
+        print(f"  Burnup point {index + 1}/{point_count}: time = {operating_years:.2f} y", end="\r")
         interval_inputs = replace(inputs, operating_years=float(operating_years))
         try:
             state_inputs_interval, xs_interval, result_interval, actual_flux_interval, thermal_results_interval = (
@@ -177,6 +182,7 @@ def build_burnup_history(inputs: DesignInputs, geometry, fresh_enrichment_atom_f
         heat_transfer_coefficient_w_m2k[index] = (
             thermal_results_interval.hottest_channel.heat_transfer_coefficient_w_m2k
         )
+    print("")
 
     return BurnupHistory(
         years=years,
@@ -605,7 +611,7 @@ def write_summary(
     actual_flux,
     dimension_sensitivity,
     thermal_results,
-    burnup_history: BurnupHistory,
+    burnup_history: BurnupHistory | None,
 ) -> None:
     enrichment_up = min(xs.enrichment_atom_fraction * 1.10, 0.999)
     enrichment_down = max(xs.enrichment_atom_fraction * 0.90, 0.001)
@@ -637,6 +643,25 @@ def write_summary(
     unit_cell_plot_path = _summary_output_reference(output_dir, "unit_cell_zoom.png")
     burnup_state_plot_path = _summary_output_reference(output_dir, "burnup_state_history.png")
     burnup_thermal_plot_path = _summary_output_reference(output_dir, "burnup_thermal_history.png")
+    if burnup_history is None:
+        burnup_inputs_line = "- Burnup plotting: disabled (set burnup_plot_points to enable)"
+        burnup_section = "## Burnup Interval Visualization\n\n- Burnup history generation disabled.\n"
+    else:
+        burnup_inputs_line = (
+            f"- Burnup plotting interval: {burnup_history.years[0]:.2f} to {burnup_history.years[-1]:.2f} y "
+            f"across {burnup_history.years.size} points"
+        )
+        burnup_section = f"""## Burnup Interval Visualization
+
+- Burnup-state history plot: `{burnup_state_plot_path}`
+- Burnup-thermal history plot: `{burnup_thermal_plot_path}`
+- Thermal-feasible burnup points: {int(np.count_nonzero(burnup_history.thermal_feasible))} / {burnup_history.years.size}
+- First thermally infeasible burnup year in plotted interval: {"none" if burnup_history.first_infeasible_year is None else f"{burnup_history.first_infeasible_year:.2f} y"}
+- End-of-interval burnup: {burnup_history.burnup_mwd_per_kg_hm[-1]:.2f} MWd/kgHM
+- End-of-interval k_eff: {burnup_history.keff[-1]:.5f}
+- End-of-interval depleted U-235 atom fraction: {100.0 * burnup_history.depleted_u235_atom_fraction[-1]:.3f}%
+- End-of-interval estimated porosity: {100.0 * burnup_history.estimated_porosity_fraction[-1]:.3f}%
+"""
     summary = f"""# RDP {inputs.thermal_power_w / 1.0e6:.0f} MWth Preliminary Model
 
 ## Inputs and State
@@ -653,7 +678,7 @@ def write_summary(
 - Capacity factor: {xs.burnup_state.capacity_factor:.2%}
 - Burnup: {xs.burnup_state.burnup_mwd_per_kg_hm:.2f} MWd/kgHM
 - FIMA: {xs.burnup_state.fima_percent:.3f}%
-- Burnup plotting interval: {burnup_history.years[0]:.2f} to {burnup_history.years[-1]:.2f} y across {burnup_history.years.size} points
+{burnup_inputs_line}
 - Representative neutronics sodium temperature: {inputs.representative_neutronics_sodium_temperature_c:.1f} C
 - Representative neutronics sodium density: {inputs.representative_neutronics_sodium_density_g_cm3:.3f} g/cm^3 ({1000.0 * inputs.representative_neutronics_sodium_density_g_cm3:.1f} kg/m^3)
 - Thermal-hydraulic sodium properties: temperature-dependent rho, cp, k, and mu correlations
@@ -750,16 +775,7 @@ def write_summary(
 - Channel Reynolds number: {thermal_results.hottest_channel.reynolds_number:.2e}
 - Channel Peclet number: {thermal_results.hottest_channel.peclet_number:.2e}
 
-## Burnup Interval Visualization
-
-- Burnup-state history plot: `{burnup_state_plot_path}`
-- Burnup-thermal history plot: `{burnup_thermal_plot_path}`
-- Thermal-feasible burnup points: {int(np.count_nonzero(burnup_history.thermal_feasible))} / {burnup_history.years.size}
-- First thermally infeasible burnup year in plotted interval: {"none" if burnup_history.first_infeasible_year is None else f"{burnup_history.first_infeasible_year:.2f} y"}
-- End-of-interval burnup: {burnup_history.burnup_mwd_per_kg_hm[-1]:.2f} MWd/kgHM
-- End-of-interval k_eff: {burnup_history.keff[-1]:.5f}
-- End-of-interval depleted U-235 atom fraction: {100.0 * burnup_history.depleted_u235_atom_fraction[-1]:.3f}%
-- End-of-interval estimated porosity: {100.0 * burnup_history.estimated_porosity_fraction[-1]:.3f}%
+{burnup_section}
 
 ## Commercial Framing
 
@@ -792,7 +808,7 @@ def save_case_outputs(
     actual_flux: np.ndarray,
     dimension_sensitivity,
     thermal_results,
-    burnup_history: BurnupHistory,
+    burnup_history: BurnupHistory | None,
     sweep,
 ) -> None:
     output_dir.mkdir(exist_ok=True)
@@ -803,8 +819,9 @@ def save_case_outputs(
     save_dimension_plot(output_dir, dimension_sensitivity)
     save_thermal_plot(output_dir, thermal_results)
     save_temperature_heatmap(output_dir, thermal_results)
-    save_burnup_state_plot(output_dir, inputs, burnup_history)
-    save_burnup_thermal_plot(output_dir, inputs, burnup_history)
+    if burnup_history is not None:
+        save_burnup_state_plot(output_dir, inputs, burnup_history)
+        save_burnup_thermal_plot(output_dir, inputs, burnup_history)
     save_core_layout_plot(output_dir, geometry)
     save_unit_cell_plot(output_dir, geometry)
     write_summary(
@@ -821,6 +838,7 @@ def save_case_outputs(
 
 
 def main() -> None:
+    print("Initializing RDP 530 MWth Model...")
     inputs = DesignInputs()
     geometry = build_geometry(inputs)
     output_root_dir = Path("outputs")
@@ -831,9 +849,11 @@ def main() -> None:
         operating_years=0.0,
         neutronics_sodium_temperature_c_override=None,
     )
+    include_used_core = inputs.operating_years > 0.0
     fresh_output_dir = output_root_dir / "fresh_core"
     used_output_dir = output_root_dir / "used_core"
 
+    print("\n--- Phase 1: Fresh-Core Analysis ---")
     try:
         fresh_state_inputs, fresh_xs, fresh_result, fresh_actual_flux, fresh_thermal_results, fresh_sweep = _solve_coupled_design(
             fresh_inputs,
@@ -842,19 +862,49 @@ def main() -> None:
     except ThermalConstraintError as error:
         raise SystemExit(f"Fresh-core thermal design infeasible: {error}") from error
 
-    try:
-        used_state_inputs, used_xs, used_result, used_actual_flux, used_thermal_results, used_sweep = _solve_coupled_design(
-            inputs,
-            geometry,
-        )
-    except ThermalConstraintError as error:
-        raise SystemExit(f"Used-core thermal design infeasible: {error}") from error
+    if include_used_core:
+        print("\n--- Phase 2: Used-Core Analysis (End of Life) ---")
+        try:
+            used_state_inputs, used_xs, used_result, used_actual_flux, used_thermal_results, used_sweep = _solve_coupled_design(
+                inputs,
+                geometry,
+            )
+        except ThermalConstraintError as error:
+            raise SystemExit(f"Used-core thermal design infeasible: {error}") from error
+    else:
+        used_state_inputs = None
+        used_xs = None
+        used_result = None
+        used_actual_flux = None
+        used_thermal_results = None
+        used_sweep = None
+        print("\n--- Phase 2: Used-Core Analysis (End of Life) ---")
+        print("Skipping used-core analysis because operating_years is not greater than zero.")
 
+    print("\n--- Phase 3: Sensitivity and Optional Burnup Histories ---")
+    print("Calculating fresh-core sensitivities...")
     fresh_dimension_sensitivity = build_dimension_sensitivities(fresh_state_inputs, geometry, fresh_xs)
-    used_dimension_sensitivity = build_dimension_sensitivities(used_state_inputs, geometry, used_xs)
-    fresh_burnup_history = build_burnup_history(fresh_state_inputs, geometry, fresh_xs.enrichment_atom_fraction)
-    used_burnup_history = build_burnup_history(used_state_inputs, geometry, used_xs.enrichment_atom_fraction)
+    if include_used_core:
+        print("Calculating used-core sensitivities...")
+        used_dimension_sensitivity = build_dimension_sensitivities(used_state_inputs, geometry, used_xs)
+    else:
+        used_dimension_sensitivity = None
 
+    if inputs.burnup_plot_points is None:
+        print("Burnup histories disabled. Set burnup_plot_points to enable them.")
+        fresh_burnup_history = None
+        used_burnup_history = None
+    else:
+        print("Building fresh-core burnup history...")
+        fresh_burnup_history = build_burnup_history(fresh_state_inputs, geometry, fresh_xs.enrichment_atom_fraction)
+        if include_used_core:
+            print("Building used-core burnup history...")
+            used_burnup_history = build_burnup_history(used_state_inputs, geometry, used_xs.enrichment_atom_fraction)
+        else:
+            used_burnup_history = None
+
+    print("\n--- Phase 4: Exporting Results ---")
+    print(f"Saving outputs to {fresh_output_dir}...")
     save_case_outputs(
         fresh_output_dir,
         fresh_state_inputs,
@@ -867,23 +917,25 @@ def main() -> None:
         fresh_burnup_history,
         fresh_sweep,
     )
-    save_case_outputs(
-        used_output_dir,
-        used_state_inputs,
-        geometry,
-        used_xs,
-        used_result,
-        used_actual_flux,
-        used_dimension_sensitivity,
-        used_thermal_results,
-        used_burnup_history,
-        used_sweep,
-    )
+    if include_used_core:
+        print(f"Saving outputs to {used_output_dir}...")
+        save_case_outputs(
+            used_output_dir,
+            used_state_inputs,
+            geometry,
+            used_xs,
+            used_result,
+            used_actual_flux,
+            used_dimension_sensitivity,
+            used_thermal_results,
+            used_burnup_history,
+            used_sweep,
+        )
 
-    state_inputs = used_state_inputs
-    xs = used_xs
-    result = used_result
-    thermal_results = used_thermal_results
+    state_inputs = used_state_inputs if include_used_core else fresh_state_inputs
+    xs = used_xs if include_used_core else fresh_xs
+    result = used_result if include_used_core else fresh_result
+    thermal_results = used_thermal_results if include_used_core else fresh_thermal_results
     solved_carnot_efficiency = _carnot_efficiency(
         state_inputs.inlet_temperature_c,
         thermal_results.average_channel.outlet_temperature_c,
@@ -918,7 +970,8 @@ def main() -> None:
     print(f"Heat transfer coefficient h: {thermal_results.hottest_channel.heat_transfer_coefficient_w_m2k:.3e} W/m^2-K")
     print(f"Carnot efficiency from solved average outlet: {solved_carnot_efficiency:.2%}")
     print(f"Fresh-core outputs written to {fresh_output_dir}")
-    print(f"Used-core outputs written to {used_output_dir}")
+    if include_used_core:
+        print(f"Used-core outputs written to {used_output_dir}")
 
 
 if __name__ == "__main__":

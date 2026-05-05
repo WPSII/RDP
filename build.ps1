@@ -43,6 +43,17 @@ if (-not $dependenciesReady) {
     Test-ModelDependencies -PythonExecutable $PythonPath
 }
 
+# Activate the virtual environment in the current session
+$ActivateScript = Join-Path $VenvPath "Scripts\Activate.ps1"
+if (Test-Path $ActivateScript) {
+    Write-Host "Activating virtual environment..."
+    . $ActivateScript
+}
+else {
+    Write-Warning "Activation script not found at $ActivateScript."
+}
+
 Write-Host ""
-Write-Host "Build check complete. You are ready to run the model:"
-Write-Host '.\.venv\Scripts\python.exe .\rdp_530MWth_model.py'
+Write-Host "Build check complete. Virtual environment is active."
+Write-Host "You can now run the model by typing:"
+Write-Host "python .\rdp_530MWth_model.py"
